@@ -158,17 +158,22 @@ const isMitarbeiter = ["mitarbeiter", "techniker", "branch_admin"].includes(user
   };
 
   const load = useCallback(async () => {
-    const { data } = await api.get(`/orders/${id}`);
-    setOrder(data);
-    setCostForm({
-      diagnosis_fee: data.cost?.diagnosis_fee ?? 0,
-      labor_cost: data.cost?.labor_cost ?? 0,
-      parts_cost: data.cost?.parts_cost ?? 0,
-      anzahlung: data.cost?.anzahlung ?? 0,
-      diagnosis_payment_status: data.diagnosis_payment_status || "OPEN",
-      is_diagnosis_paid_at_intake: !!data.is_diagnosis_paid_at_intake,
-    });
-  }, [id]);
+   const { data } = await api.get(`/orders/${id}`);
+   if (!data || Array.isArray(data)) {
+    setOrder(null);
+    return;
+  }
+  setOrder(data);
+  const cost = data.cost && typeof data.cost === "object" ? data.cost : {};
+  setCostForm({
+    diagnosis_fee: cost.diagnosis_fee ?? 0,
+    labor_cost: cost.labor_cost ?? 0,
+    parts_cost: cost.parts_cost ?? 0,
+    anzahlung: cost.anzahlung ?? 0,
+    diagnosis_payment_status: data.diagnosis_payment_status || "OPEN",
+    is_diagnosis_paid_at_intake: !!data.is_diagnosis_paid_at_intake,
+  });
+}, [id]);
 
   const loadPurchasesCount = useCallback(() => {
     api.get(`/purchases/order/${id}`).then((r) => setPurchasesCount(r.data.length)).catch(() => { });
