@@ -159,14 +159,15 @@ const isMitarbeiter = ["mitarbeiter", "techniker", "branch_admin"].includes(user
 
   const load = useCallback(async () => {
     const { data } = await api.get(`/orders/${id}`);
-    setOrder(data);
+    setOrder(data || null);
+    const costObj = data?.cost || {};
     setCostForm({
-      diagnosis_fee: data.cost?.diagnosis_fee ?? 0,
-      labor_cost: data.cost?.labor_cost ?? 0,
-      parts_cost: data.cost?.parts_cost ?? 0,
-      anzahlung: data.cost?.anzahlung ?? 0,
-      diagnosis_payment_status: data.diagnosis_payment_status || "OPEN",
-      is_diagnosis_paid_at_intake: !!data.is_diagnosis_paid_at_intake,
+      diagnosis_fee: costObj.diagnosis_fee ?? 0,
+      labor_cost: costObj.labor_cost ?? 0,
+      parts_cost: costObj.parts_cost ?? 0,
+      anzahlung: costObj.anzahlung ?? 0,
+      diagnosis_payment_status: data?.diagnosis_payment_status || "OPEN",
+      is_diagnosis_paid_at_intake: !!data?.is_diagnosis_paid_at_intake,
     });
   }, [id]);
 
