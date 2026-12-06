@@ -1155,13 +1155,6 @@ async def list_orders(
             
     return result
 
-        if assigned_to and assigned_to != tech_id_str:
-            # إذا أردت السماح للتقني برؤية الطلب بغض النظر عن التعيين، احذف السطر الذي يرفع HTTPException
-            pass 
-
-    bmap, umap = await _name_maps()
-    return attach_names(serialize_order(order, current), bmap, umap)
-
 @router.delete("/orders/{order_id}")
 async def delete_order(order_id: str, current=Depends(get_current_user)):
     """Deletes a single order. Allowed for admins, strictly blocked for branch_admin and others."""
