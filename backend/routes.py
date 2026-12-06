@@ -1155,6 +1155,32 @@ async def list_orders(
             
     return result
 
+@router.get("/orders/{order_id}")
+async def get_order(order_id: str, current=Depends(get_current_user)):
+    try:
+        obj_id = ObjectId(order_id)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid ID format")
+
+    order = await db.orders.find_one({"_id": obj_id})
+    if not order:
+        raise HTTPException(status_code=404, detail="Auftrag nicht gefunden")
+
+    role = current.get("role", "")
+    if role in ["technician", "techniker"]:
+        tech_id_str = str(current.get("_id") or current.get("id") or "")
+        assigned_to = str(
+            order.get("assigned_to")
+            or order.get("assigned_techniker_id")
+            or order.get("techniker_id")
+            or ""
+        )
+        if assigned_to and assigned_to != tech_id_str:
+            raise HTTPException(status_code=403, detail="Kein Zugriff auf diesen Auftrag")
+
+    bmap, umap = await _name_maps()
+    return attach_names(serialize_order(order, current), bmap, umap)
+
 @router.delete("/orders/{order_id}")
 async def delete_order(order_id: str, current=Depends(get_current_user)):
     """Deletes a single order. Allowed for admins, strictly blocked for branch_admin and others."""
