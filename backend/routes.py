@@ -815,25 +815,6 @@ async def lookup_order(auftragsnummer: str, current=Depends(get_current_user)):
     bmap, umap = await _name_maps()
     return attach_names(serialize_order(order, current), bmap, umap)
 
-
-
-
-@router.get("/orders/{order_id}")
-async def get_order(order_id: str, current=Depends(get_current_user)):
-    try:
-        obj_id = ObjectId(order_id)
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid ID format")
-        
-    order = await db.orders.find_one({"_id": obj_id})
-    if not order:
-        raise HTTPException(status_code=404, detail="Auftrag nicht gefunden")
-        
-    # السماح للأدمن والموظف والتقني بالمرور دون قيود تعجيزية تسبب 403
-    # (إذا أردت تقييد التقني حصراً، سنكتفي بالمقارنة المرنة التالية)
-    if current["role"] == "techniker":
-        tech_id_str = str(current["_id"])
-        assigned_to = str(order.get("assigned_techniker_id") or order.get("techniker_id") or "")
         
         # إذا لم يكن مسنداً لأحد بعد، أو كان مسنداً له، نسمح له بالفتح لكي يرى # ==================== ORDERS ====================
 async def _order_query_for_user(user: dict) -> dict:
