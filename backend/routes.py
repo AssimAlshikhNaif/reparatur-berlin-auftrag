@@ -998,22 +998,22 @@ async def delete_order_note(
 
 @router.get("/orders")
 async def list_orders(
-    status: Optional[str] = None, 
+    status: Optional[str] = None,
     sla: Optional[bool] = None,
-    branch_id: Optional[str] = None, 
-    limit: int = 200, 
-    skip: int = 0, 
+    branch_id: Optional[str] = None,
+    limit: int = 200,
+    skip: int = 0,
     current=Depends(get_current_user)
 ):
     print(">>> ENTERED /orders ENDPOINT <<<")
     print("DEBUG CURRENT USER DATA:", current)
 
     user_role = current.get("role", "")
-    allowed_branches = current.get("allowed_branches", []) 
-    
+    allowed_branches = current.get("allowed_branches", [])
+
     # تحديد نطاق الأفرع والصلاحيات الأساسي
     user_id_str = str(current.get("_id"))
-    
+
     if user_role in ["admin", "super_admin", "branch_admin"]:
         if allowed_branches:
             branch_match_list = []
@@ -1025,7 +1025,7 @@ async def list_orders(
                     pass
             query = {"branch_id": {"$in": branch_match_list}}
         else:
-            query = {} 
+            query = {}
     elif user_role == "mitarbeiter":
         user_branch = current.get("branch_id")
         query = {}
@@ -1043,7 +1043,7 @@ async def list_orders(
         }
     else:
         query = {"branch_id": {"$in": []}}
-    
+
     # 2. فلترة الحالة (Status) بشكل مباشر ودقيق مع دعم المرادفات القديمة
     if status and status.upper() != "ALLE":
         st_upper = status.upper()
@@ -1056,7 +1056,7 @@ async def list_orders(
     else:
         # 👈 تم إضافة FERTIG و fertig لقائمة الاستبعاد هنا أيضاً
         query["status"] = {"$nin": ["erledigt", "abgeschlossen", "abgeholt", "cancelled", "ABGEHOLT", "STORNIERT", "storniert", "FERTIG", "fertig"]}
-        
+
     # 3. إذا قام المستخدم بتحديد فرع معين (مع استثناء التقني نهائياً)
     if branch_id and user_role != "techniker":
         try:
@@ -1065,7 +1065,7 @@ async def list_orders(
                 branch_str_list = [str(b) for b in allowed_branches]
                 if branch_id not in branch_str_list:
                     raise HTTPException(status_code=403, detail="ليس لديك صلاحية لعرض هذا الفرع")
-            
+
             branch_query = {
                 "$or": [
                     {"branch_id": branch_id},
@@ -1086,8 +1086,8 @@ async def list_orders(
         tech_restrictions = {
             "status": {
                 "$nin": [
-                    "FERTIG", "ABGEHOLT", "STORNIERT", 
-                    "fertig", "abgeholt", "storniert", 
+                    "FERTIG", "ABGEHOLT", "STORNIERT",
+                    "fertig", "abgeholt", "storniert",
                     "ABGESCHLOSSEN", "abgeschlossen", "erledigt"
                 ]
             }
@@ -1096,16 +1096,16 @@ async def list_orders(
             query = {"$and": [query, tech_restrictions]}
         else:
             query = tech_restrictions
-            
+
     print(">>> DEBUG QUERY FOR ORDERS:", query)
 
     try:
         orders = await db.orders.find(
-            query,  
+            query,
             {
-                "auftragsnummer": 1, "customer_name": 1, "device_model": 1, 
-                "status": 1, "created_at": 1, "branch_id": 1, 
-                "is_reclamation": 1, "warranty_until": 1, 
+                "auftragsnummer": 1, "customer_name": 1, "device_model": 1,
+                "status": 1, "created_at": 1, "branch_id": 1,
+                "is_reclamation": 1, "warranty_until": 1,
                 "user_id": 1, "created_by": 1, "created_by_name": 1, "mitarbeiter_id": 1, "assigned_techniker_id": 1,
                 "customer_notified": 1, "pickup_date": 1,
                 "workshop_ready": 1, "workshop_ready_by": 1
@@ -1114,54 +1114,80 @@ async def list_orders(
     except Exception as e:
         print(f"DB Error in /orders: {e}")
         orders = []
-    
+
     try:
         bmap, umap = await _name_maps()
     except Exception:
         bmap, umap = {}, {}
 
-    result = []
+    # تجهيز الطلبات وحساب SLA أولاً وتجميع معرّفات الرسائل
+    orders_list = []
+    order_lookup_ids = []
+
     for o in orders:
         try:
             serialized = serialize_order(o, current, light=True)
             res_item = attach_names(serialized, bmap, umap)
-            
+
+            if sla and not res_item.get("sla_breached"):
+                continue
+
+            orders_list.append((o, res_item))
+
             order_id_str = str(o["_id"])
             auftragsnummer = o.get("auftragsnummer")
-            user_id_str = str(current.get("_id"))
-            
-            order_id_queries = [order_id_str]
+
+            order_lookup_ids.append(order_id_str)
             try:
-                order_id_queries.append(ObjectId(order_id_str))
+                order_lookup_ids.append(ObjectId(order_id_str))
             except Exception:
                 pass
             if auftragsnummer:
-                order_id_queries.append(auftragsnummer)
-
-            unread_count = await db.chat_messages.count_documents({
-                "order_id": {"$in": order_id_queries},
-                "sender_id": {"$ne": user_id_str},
-                "is_read": False
-            })
-            res_item["unread_messages_count"] = unread_count
-            
-            if sla:
-                if res_item.get("sla_breached"):
-                    result.append(res_item)
-            else:
-                result.append(res_item)
+                order_lookup_ids.append(auftragsnummer)
         except Exception:
             continue
-            
+
+    # استعلام تجميع واحد للرسائل غير المقروءة بدل تنفيذ count_documents داخل الحلقة
+    unread_counts_map = {}
+    if orders_list and user_id_str:
+        try:
+            unique_lookup_ids = list({x: True for x in order_lookup_ids}.keys())
+            pipeline = [
+                {
+                    "$match": {
+                        "order_id": {"$in": unique_lookup_ids},
+                        "sender_id": {"$ne": user_id_str},
+                        "is_read": False
+                    }
+                },
+                {
+                    "$group": {
+                        "_id": "$order_id",
+                        "count": {"$sum": 1}
+                    }
+                }
+            ]
+            async for doc in db.chat_messages.aggregate(pipeline):
+                unread_counts_map[str(doc["_id"])] = doc.get("count", 0)
+        except Exception as e:
+            print(f"DB Error aggregating unread messages in /orders: {e}")
+
+    result = []
+    for o, res_item in orders_list:
+        order_id_str = str(o["_id"])
+        auftragsnummer = o.get("auftragsnummer")
+
+        candidates = [order_id_str]
+        if auftragsnummer:
+            candidates.append(str(auftragsnummer))
+
+        # في حال تطابق أكثر من شكل لمعرف الطلب، نأخذ القيمة الأعلى دون تكرار العد
+        unread_count = max((unread_counts_map.get(k, 0) for k in candidates), default=0)
+        res_item["unread_messages_count"] = unread_count
+        result.append(res_item)
+
     return result
-تفاصيل الطلب
-        if assigned_to and assigned_to != tech_id_str:
-            # إذا أردت السماح للتقني برؤية الطلب بغض النظر عن التعيين، احذف السطر الذي يرفع HTTPException
-            pass 
-
-    bmap, umap = await _name_maps()
-    return attach_names(serialize_order(order, current), bmap, umap)
-
+    
 @router.delete("/orders/{order_id}")
 async def delete_order(order_id: str, current=Depends(get_current_user)):
     """Deletes a single order. Allowed for admins, strictly blocked for branch_admin and others."""
